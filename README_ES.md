@@ -7,10 +7,12 @@
   <br>
 {  <img src="docs/state-red.png" alt="AI Semaphore appearance in the OpenDeck interface" style="width:50px; height:50px">
    <img src="docs/state-yellow.png" alt="AI Semaphore appearance in the OpenDeck interface" style="width:50px; height:50px">
-   <img src="docs/state-green.png" alt="AI Semaphore appearance in the OpenDeck interface" style="width:50px; height:50px">}
+   <img src="docs/state-green.png" alt="AI Semaphore appearance in the OpenDeck interface" style="width:50px; height:50px">
+   <img src="docs/state-blue.png" alt="Inicio o reinicio manual" style="width:50px; height:50px">}
   <br>
 </p>
 
+- 🔵 **Azul** — inicio o reinicio manual; las cuatro fuentes están en `OK` hasta el siguiente evento.
 - 🔴 **Rojo** — alguno de los cuatro está esperando tu confirmación/permiso.
 - 🟡 **Amarillo** — alguno está trabajando (y ninguno en rojo).
 - 🟢 **Verde** — los cuatro están listos para una tarea nueva.
@@ -21,6 +23,17 @@ manda el rojo aunque otro esté trabajando).
 Pulsar la tecla muestra 3 segundos el detalle por herramienta (`C:` Claude,
 `O:` OpenCode, `G:` GitHub Copilot, `X:` Codex) por si quieres saber cuál de
 las cuatro está en ese estado.
+
+Mantén la tecla pulsada **10 segundos** para reiniciar el semáforo: verás
+una cuenta atrás `RESET`, y al completarse, `RESET OK`. Se limpian C, O, G y X
+a `OK` y vuelve el icono azul. Si sueltas antes, se cancela el reset y se muestra
+el detalle durante 3 segundos. El siguiente evento válido de cualquier IA
+recupera los colores habituales, con prioridad rojo > amarillo > verde.
+
+Úsalo si te quedas sin tokens y dejas la sesión, o si una interrupción deja
+un `RUN`/`ESPERA` atascado. Al arrancar OpenDeck o reiniciar el PC, el semáforo
+también empieza en azul. Este reset solo limpia el indicador; las tareas de
+las IAs siguen su curso y pueden volver a enviar eventos.
 
 ## Piezas
 
@@ -67,19 +80,22 @@ El actualizador:
    la terminación.
 3. Guarda el plugin anterior fuera de `plugins/` e instala la carpeta nueva
    completa. Si falla el intercambio de carpetas, restaura la anterior.
+   Añade el cuarto estado azul a las teclas guardadas del semáforo, con copia
+   de los perfiles afectados y conservando las otras teclas y personalizaciones.
 4. Reinicia OpenDeck y comprueba que el proceso nuevo es quien escucha en el
    puerto configurado, se ejecuta desde la carpeta instalada y reconoce
    las cuatro herramientas.
 
 **Este reinicio afecta a OpenDeck y al plugin.** Conserva los perfiles, las
 teclas asignadas, el token y el puerto guardados, y los hooks instalados.
-Los colores en memoria empiezan en verde hasta que lleguen nuevos eventos.
+La tecla empieza en azul y las cuatro fuentes en `OK` hasta que lleguen nuevos eventos.
 No hace falta regenerar el token, restablecer el dispositivo ni volver a
 agregar la acción. En la primera instalación, añade la acción AI Semaphore
 a una tecla después del reinicio.
 
 El script muestra la ruta de la copia de respaldo dentro de `plugin-backups/`
-de OpenDeck. Deja las copias fuera de `plugins/` para que no se cargue una vieja.
+de OpenDeck; también guarda allí los perfiles modificados por la migración
+del estado azul. Deja las copias fuera de `plugins/` para que no se cargue una vieja.
 El log del reinicio queda en
 `${XDG_CACHE_HOME:-$HOME/.cache}/ai-semaphore/opendeck-update.log`.
 Si falla la comprobación, el comando termina con error: revisa ese log, los logs
@@ -148,7 +164,10 @@ que aparecen más abajo.
 3. Guarda una copia del plugin anterior fuera de la carpeta de plugins y
    sustituye la carpeta instalada por la nueva, incluido `node_modules`.
    Conserva las carpetas separadas `settings/` y `profiles/` de OpenDeck.
-4. Abre OpenDeck y comprueba el servidor con el puerto configurado:
+4. Abre OpenDeck. Si actualizas manualmente desde una versión de tres estados,
+   elimina y vuelve a añadir la acción del semáforo en cada tecla que la use para
+   cargar el cuarto estado azul. El actualizador automático hace esta migración
+   conservando las asignaciones. Comprueba el servidor con el puerto configurado:
 
    ```bash
    curl "http://127.0.0.1:${AI_SEMAPHORE_PORT:-47663}/status"

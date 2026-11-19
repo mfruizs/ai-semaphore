@@ -7,12 +7,14 @@
   <br>
 {  <img src="docs/state-red.png" alt="AI Semaphore appearance in the OpenDeck interface" style="width:50px; height:50px">
    <img src="docs/state-yellow.png" alt="AI Semaphore appearance in the OpenDeck interface" style="width:50px; height:50px">
-   <img src="docs/state-green.png" alt="AI Semaphore appearance in the OpenDeck interface" style="width:50px; height:50px">}
+   <img src="docs/state-green.png" alt="AI Semaphore appearance in the OpenDeck interface" style="width:50px; height:50px">
+   <img src="docs/state-blue.png" alt="Startup or manual reset" style="width:50px; height:50px">}
   <br>
 </p>
 
 A single key on your Stream Deck Mini that combines the status of **Claude Code**, **GitHub Copilot CLI**, **OpenAI Codex CLI**, and **OpenCode**:
 
+- 🔵 **Blue** — startup or manual reset; all four sources are `OK` until the next event.
 - 🔴 **Red** — any of the four is waiting for your confirmation/permission.
 - 🟡 **Yellow** — any of them is working (and none are red).
 - 🟢 **Green** — all four are ready for a new task.
@@ -20,6 +22,17 @@ A single key on your Stream Deck Mini that combines the status of **Claude Code*
 Priority when combining: **red > yellow > green** (if one asks for confirmation, red overrides even if another is working).
 
 Pressing the key displays tool-specific details for 3 seconds (`C:` Claude, `O:` OpenCode, `G:` GitHub Copilot, `X:` Codex) in case you want to know which of the four is in that state.
+
+Hold the key for **10 seconds** to reset the semaphore. A `RESET` countdown
+appears, followed by `RESET OK` when complete. C, O, G and X are cleared to
+`OK` and the blue icon returns. Releasing early cancels the reset and shows
+the details for 3 seconds. The next valid event from any AI restores normal
+colors, with red > yellow > green priority.
+
+Use this when you run out of tokens and leave a session, or when an interruption
+leaves a stale `RUN`/`ESPERA` status. Starting OpenDeck or rebooting the PC also
+starts the semaphore in blue. Resetting only clears the indicator; AI tasks
+continue and may send further events.
 
 ## Pieces
 
@@ -63,17 +76,19 @@ The updater:
    it does not stop unrelated Node processes or use a forced kill.
 3. Moves the previous plugin into a backup outside the `plugins` directory and
    installs the complete new folder. If the folder swap fails, it restores the
-   previous folder.
+   previous folder. It also adds the fourth blue state to saved semaphore keys,
+   backing up affected profiles and preserving other keys and customizations.
 4. Restarts OpenDeck and verifies that the new plugin process owns the configured
    status port, runs from the installed directory, and serves all four sources.
 
 **Restarting here means restarting OpenDeck and the plugin.** It preserves
 profiles, assigned keys, the saved token and port, and installed CLI hooks.
-The in-memory colors start green until the integrations send their next events.
+The key starts blue with all four sources at `OK` until the integrations send their next events.
 There is no need to regenerate the token, reset the device, or re-add the action.
 On first installation, add the AI Semaphore action to a key after the restart.
 
-The script prints the backup location under OpenDeck's `plugin-backups/` folder.
+The script prints the backup location under OpenDeck's `plugin-backups/` folder,
+including backups of profiles changed by the blue-state migration.
 Keep backups outside `plugins/` so OpenDeck does not discover an old copy.
 Restart diagnostics go to
 `${XDG_CACHE_HOME:-$HOME/.cache}/ai-semaphore/opendeck-update.log`.
@@ -131,7 +146,10 @@ Before replacing an existing installation, follow the update checklist below.
 3. Back up the previous plugin outside the plugins directory, then replace the
    installed folder with the new one, including `node_modules`. Keep the separate
    OpenDeck `settings/` and `profiles/` directories.
-4. Start OpenDeck again and verify the server, using your configured port:
+4. Start OpenDeck again. When manually upgrading from a three-state version,
+   remove and re-add the semaphore action on each assigned key to load the fourth
+   blue state. The automatic updater migrates these keys while preserving their
+   assignments. Verify the server, using your configured port:
 
    ```bash
    curl "http://127.0.0.1:${AI_SEMAPHORE_PORT:-47663}/status"
