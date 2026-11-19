@@ -26,7 +26,9 @@ class UpdaterTests(unittest.TestCase):
         self.source = self.base / "source"
         self.source.mkdir()
         (self.source / "plugin.js").write_text("// new plugin\n")
-        (self.source / "manifest.json").write_text(json.dumps({"Actions": [{"UUID": "com.aistatus.opendeck.status"}]}))
+        (self.source / "manifest.json").write_text(json.dumps({"Actions": [{
+            "UUID": "com.aistatus.opendeck.status", "Tooltip": "New tooltip",
+        }]}))
         for name in ("pi/index.html", "node_modules/ws/index.js"):
             target = self.source / name
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -52,6 +54,75 @@ class UpdaterTests(unittest.TestCase):
     def test_first_install_has_no_backup(self):
         self.assertIsNone(updater.install(self.source, self.destination))
         self.assertTrue((self.destination / "node_modules/ws/index.js").exists())
+
+    def make_profile(self, name="Working.json"):
+        states = [{"image": f"custom-{color}.png", "image_override": "custom",
+                   "text": "My label", "text_override": "custom", "size": 16}
+                  for color in ("green", "yellow", "red")]
+        key = {"action": {"uuid": "com.aistatus.opendeck.status", "states": states,
+                          "disable_automatic_states": False, "tooltip": "Old tooltip"},
+               "states": states, "current_state": 1, "context": "Keypad.3.0",
+               "settings": {"custom": "preserved"}}
+        data = {"keys": [None, {"action": {"uuid": "other.action"}, "states": []},
+                         {"children": [key]}], "name": "My profile"}
+        profile = self.destination.parent.parent / "profiles/device" / name
+        profile.parent.mkdir(parents=True, exist_ok=True)
+        profile.write_text(json.dumps(data))
+        return profile, data
+
+    def test_profile_upgrade_adds_blue_without_changing_existing_states_or_other_keys(self):
+        updater.install(self.source, self.destination)
+        profile, original = self.make_profile()
+        original_bytes = profile.read_bytes()
+        backup = updater.migrate_profiles(self.destination)
+        self.assertEqual((backup / "device/Working.json").read_bytes(), original_bytes)
+        updated = json.loads(profile.read_text())
+        self.assertEqual(updated["keys"][:2], original["keys"][:2])
+        key = updated["keys"][2]["children"][0]
+        old_key = original["keys"][2]["children"][0]
+        for container in (key, key["action"]):
+            self.assertEqual(container["states"][:3], old_key["states"])
+            self.assertEqual(len(container["states"]), 4)
+            self.assertEqual(container["states"][3], {
+                "image": f"plugins/{updater.PLUGIN_ID}/imgs/state-blue.png",
+                "image_override": None, "text": "", "text_override": None, "size": 16,
+            })
+        self.assertEqual(key["context"], old_key["context"])
+        self.assertEqual(key["settings"], old_key["settings"])
+        self.assertEqual(key["current_state"], 3)
+        self.assertTrue(key["action"]["disable_automatic_states"])
+        self.assertEqual(key["action"]["tooltip"], "New tooltip")
+        updated_bytes = profile.read_bytes()
+        self.assertIsNone(updater.migrate_profiles(self.destination))
+        self.assertEqual(profile.read_bytes(), updated_bytes)
+
+    def test_invalid_profile_prevents_all_profile_writes(self):
+        updater.install(self.source, self.destination)
+        profile, _ = self.make_profile()
+        original = profile.read_bytes()
+        invalid = profile.with_name("Z-invalid.json")
+        invalid.write_text("{")
+        with self.assertRaises(ValueError):
+            updater.migrate_profiles(self.destination)
+        self.assertEqual(profile.read_bytes(), original)
+        self.assertEqual(invalid.read_text(), "{")
+
+    def test_failed_profile_swap_restores_previously_written_profiles(self):
+        updater.install(self.source, self.destination)
+        first, _ = self.make_profile("A.json")
+        second, _ = self.make_profile("B.json")
+        originals = {p: p.read_bytes() for p in (first, second)}
+        replace = Path.replace
+        def fail_second(path, target):
+            if target == second:
+                raise OSError("simulated profile failure")
+            return replace(path, target)
+        with patch.object(Path, "replace", fail_second):
+            with self.assertRaisesRegex(OSError, "simulated profile"):
+                updater.migrate_profiles(self.destination)
+        for profile, original in originals.items():
+            self.assertEqual(profile.read_bytes(), original)
+        self.assertEqual(sorted(p.name for p in first.parent.iterdir()), ["A.json", "B.json"])
 
     def test_failed_swap_restores_old_plugin(self):
         self.destination.mkdir(parents=True)

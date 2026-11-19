@@ -24,7 +24,7 @@ class FakeWebSocket extends EventEmitter {
 
 // Run the actual plugin with a fake OpenDeck connection and a real HTTP server
 // on an OS-selected port. No installed hooks, OpenDeck settings or token change.
-async function loadPlugin(env) {
+async function loadPlugin(env, clock = { Date, setTimeout, clearTimeout }) {
   let server;
   const context = vm.createContext({
     require(name) {
@@ -40,7 +40,7 @@ async function loadPlugin(env) {
       return require(name);
     },
     process: { argv: ["node", "plugin.js", "-port", "12345", "-pluginUUID", "test", "-registerEvent", "registerPlugin"], env },
-    Buffer, setTimeout,
+    Buffer, Date: clock.Date, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
   });
   vm.runInContext(await fs.readFile(path.join(pluginDir, "plugin.js"), "utf8"), context);
   await once(server, "listening");
@@ -48,6 +48,151 @@ async function loadPlugin(env) {
   socket.emit("open");
   return { context, server, socket, url: `http://127.0.0.1:${server.address().port}` };
 }
+
+// Advance plugin timers without waiting ten real seconds or mocking HTTP timers.
+class PluginClock {
+  now = 0;
+  nextId = 0;
+  timers = new Map();
+  Date = { now: () => this.now };
+  setTimeout = (callback, delay) => {
+    const id = ++this.nextId;
+    this.timers.set(id, { callback, at: this.now + delay });
+    return id;
+  };
+  clearTimeout = id => this.timers.delete(id);
+  advance(ms) {
+    const target = this.now + ms;
+    while (true) {
+      const next = [...this.timers].sort((a, b) => a[1].at - b[1].at)[0];
+      if (!next || next[1].at > target) break;
+      this.now = next[1].at;
+      this.timers.delete(next[0]);
+      next[1].callback();
+    }
+    this.now = target;
+  }
+}
+
+test("blue startup and ten-second manual reset", async (t) => {
+  const clock = new PluginClock();
+  const token = "reset-test-token";
+  const plugin = await loadPlugin({ AI_SEMAPHORE_TOKEN: token }, clock);
+  t.after(async () => {
+    plugin.server.closeAllConnections();
+    await new Promise(resolve => plugin.server.close(resolve));
+  });
+  const event = (event, context = "key") => plugin.socket.emit("message", JSON.stringify({ event, context }));
+  const last = (event, context = "key") => plugin.socket.messages.filter(m => m.event === event && m.context === context).at(-1).payload;
+  const post = (source, state, auth = token) => fetch(`${plugin.url}/status/${source}`, {
+    method: "POST", headers: { Authorization: `Bearer ${auth}` }, body: JSON.stringify({ state }),
+  });
+  const status = async () => (await fetch(`${plugin.url}/status`)).json();
+  const allOK = { claude: 0, opencode: 0, copilot: 0, codex: 0, port: 47663 };
+  const detailOK = "C:OK\nO:OK\nG:OK\nX:OK";
+  event("willAppear");
+
+  await t.test("startup is blue with four OK sources, and invalid events keep it blue", async () => {
+    assert.equal(last("setState").state, 3);
+    assert.deepEqual(await status(), allOK);
+    assert.equal((await post("codex", "red", "wrong")).status, 401);
+    for (const state of ["blue", "purple"]) assert.equal((await post("codex", state)).status, 400);
+    assert.equal(last("setState").state, 3);
+    event("keyDown");
+    assert.equal(last("setTitle").title, detailOK);
+    clock.advance(100);
+    event("keyUp");
+    clock.advance(2999);
+    assert.equal(last("setTitle").title, detailOK);
+    clock.advance(1);
+    assert.equal(last("setTitle").title, "");
+    assert.equal(last("setState").state, 3);
+  });
+
+  await t.test("valid activity exits blue; releasing just before ten seconds cancels reset", async () => {
+    await post("codex", "yellow");
+    assert.equal(last("setState").state, 1);
+    await post("claude", "red");
+    assert.equal(last("setState").state, 2);
+    event("keyDown");
+    clock.advance(1000);
+    assert.equal(last("setTitle").title, "RESET\n9s");
+    clock.advance(8999);
+    assert.equal(last("setTitle").title, "RESET\n1s");
+    assert.equal(last("setState").state, 2);
+    event("keyUp");
+    assert.equal(last("setTitle").title, "C:ESPERA\nO:OK\nG:OK\nX:RUN");
+    clock.advance(20000);
+    assert.equal(last("setState").state, 2);
+    assert.equal((await status()).codex, 1);
+    assert.equal(last("setTitle").title, "");
+  });
+
+  await t.test("ten seconds clears every source and visible key exactly once", async () => {
+    await post("opencode", "yellow");
+    await post("copilot", "red");
+    event("willAppear", "second");
+    event("keyDown");
+    clock.advance(5000);
+    event("keyDown"); // Duplicate down must not restart the hold deadline.
+    clock.advance(2500);
+    event("keyDown", "second");
+    clock.advance(2499);
+    assert.equal(last("setState").state, 2);
+    clock.advance(1);
+    for (const context of ["key", "second"]) {
+      assert.equal(last("setState", context).state, 3);
+      assert.equal(last("setTitle", context).title, "RESET\nOK");
+    }
+    assert.deepEqual(await status(), allOK);
+    clock.advance(2999);
+    assert.equal(last("setTitle").title, "RESET\nOK");
+    clock.advance(1);
+    assert.equal(last("setTitle").title, "");
+    await post("codex", "yellow");
+    assert.equal(last("setState").state, 1);
+    clock.advance(30000); // Holding either key longer must not reset again.
+    assert.equal(last("setState").state, 1);
+    event("keyUp");
+    event("keyUp", "second");
+    event("keyDown");
+    event("keyUp");
+    assert.equal(last("setTitle").title, "C:OK\nO:OK\nG:OK\nX:RUN");
+    clock.advance(3000);
+    await post("codex", "green");
+    assert.equal(last("setState").state, 0);
+  });
+
+  await t.test("disappearing keys and disconnected sockets cancel pending resets", async () => {
+    await post("claude", "red");
+    event("keyDown");
+    clock.advance(9000);
+    event("willDisappear");
+    const count = plugin.socket.messages.length;
+    clock.advance(20000);
+    assert.equal(plugin.socket.messages.length, count);
+    assert.equal((await status()).claude, 2);
+    event("willAppear");
+    assert.equal(last("setTitle").title, "");
+    assert.equal(last("setState").state, 2);
+    event("keyDown");
+    clock.advance(9000);
+    plugin.socket.emit("close");
+    clock.advance(1000);
+    assert.equal((await status()).claude, 2);
+    assert.equal(clock.timers.size, 1); // Only the reconnect timer survives.
+  });
+
+  await t.test("manifest preserves existing state indices and reuses the blue icon", async () => {
+    const manifest = JSON.parse(await fs.readFile(path.join(pluginDir, "manifest.json"), "utf8"));
+    assert.equal(manifest.Actions[0].DisableAutomaticStates, true);
+    assert.deepEqual(manifest.Actions[0].States.map(state => state.Image), [
+      "imgs/state-green", "imgs/state-yellow", "imgs/state-red", "imgs/state-blue",
+    ]);
+    assert.deepEqual(await fs.readFile(path.join(pluginDir, "imgs/state-blue.png")),
+      await fs.readFile(path.join(pluginDir, "imgs/pluginIcon.png")));
+  });
+});
 
 test("HTTP validation, authentication, state priority and Codex hook", async (t) => {
   const token = "test-env-token";
