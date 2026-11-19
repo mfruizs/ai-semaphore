@@ -45,11 +45,11 @@ const ENV_PORT = isValidPort(configuredPort) ? configuredPort : null;
 let currentPort = ENV_PORT || DEFAULT_PORT;
 
 // Índices de estado, deben coincidir con el orden del array "States" del manifest.json
-const STATE = { GREEN: 0, YELLOW: 1, RED: 2 };
+const STATE = { GREEN: 0, YELLOW: 1, RED: 2, BLUE: 3 };
 const STATE_NAMES = { red: STATE.RED, yellow: STATE.YELLOW, green: STATE.GREEN };
 const LABELS = { [STATE.RED]: "ESPERA", [STATE.YELLOW]: "RUN", [STATE.GREEN]: "OK" };
 
-// Estado por fuente. Empiezan en verde (sin sesión activa = "listo").
+// Las fuentes empiezan en OK; la tecla muestra azul hasta el primer evento.
 const sources = {
   claude: STATE.GREEN,
   opencode: STATE.GREEN,
@@ -58,6 +58,10 @@ const sources = {
 };
 
 const contexts = new Set(); // instancias de la tecla actualmente visibles
+let hasActivity = false;
+const RESET_HOLD_MS = 10000;
+const presses = new Map();
+const titleTimers = new Map();
 
 // Token compartido para autenticar los POST /status/*. Puede fijarse por
 // entorno (útil para pruebas); si no, se carga/genera vía global settings.
@@ -70,6 +74,7 @@ const ENV_TOKEN = process.env.AI_SEMAPHORE_TOKEN || null;
 let token = ENV_TOKEN;
 
 function combinedState() {
+  if (!hasActivity) return STATE.BLUE;
   const values = Object.values(sources);
   if (values.includes(STATE.RED)) return STATE.RED;
   if (values.includes(STATE.YELLOW)) return STATE.YELLOW;
@@ -97,17 +102,29 @@ function connectToOpenDeck() {
 
     if (msg.event === "willAppear") {
       contexts.add(msg.context);
+      setTitle(msg.context, "");
       pushState();
     } else if (msg.event === "willDisappear") {
+      cancelPress(msg.context);
+      clearTimeout(titleTimers.get(msg.context));
+      titleTimers.delete(msg.context);
       contexts.delete(msg.context);
     } else if (msg.event === "keyDown") {
-      showDetail(msg.context);
+      startPress(msg.context);
+    } else if (msg.event === "keyUp") {
+      finishPress(msg.context);
     } else if (msg.event === "didReceiveGlobalSettings") {
       handleGlobalSettings((msg.payload && msg.payload.settings) || {});
     }
   });
 
-  ws.on("close", () => setTimeout(connectToOpenDeck, 2000));
+  ws.on("close", () => {
+    for (const context of presses.keys()) cancelPress(context);
+    for (const timer of titleTimers.values()) clearTimeout(timer);
+    titleTimers.clear();
+    contexts.clear();
+    setTimeout(connectToOpenDeck, 2000);
+  });
   ws.on("error", () => {});
 }
 
@@ -154,18 +171,68 @@ function pushState() {
   }
 }
 
-// Al pulsar la tecla, muestra 3s el detalle por herramienta (útil cuando el
-// semáforo está en amarillo/rojo y quieres saber cuál de las cuatro lo causa).
+function setTitle(context, title, duration = 0) {
+  clearTimeout(titleTimers.get(context));
+  titleTimers.delete(context);
+  if (!ws || ws.readyState !== WebSocket.OPEN || !contexts.has(context)) return;
+  ws.send(JSON.stringify({ event: "setTitle", context, payload: { title } }));
+  if (duration) {
+    titleTimers.set(context, setTimeout(() => setTitle(context, ""), duration));
+  }
+}
+
+// Una pulsación corta muestra 3s el detalle; una larga reinicia el indicador.
 function showDetail(context) {
   const title =
     `C:${LABELS[sources.claude]}\n` +
     `O:${LABELS[sources.opencode]}\n` +
     `G:${LABELS[sources.copilot]}\n` +
     `X:${LABELS[sources.codex]}`;
-  ws.send(JSON.stringify({ event: "setTitle", context, payload: { title } }));
-  setTimeout(() => {
-    ws.send(JSON.stringify({ event: "setTitle", context, payload: { title: "" } }));
-  }, 3000);
+  setTitle(context, title, 3000);
+}
+
+function cancelPress(context) {
+  const press = presses.get(context);
+  if (!press) return;
+  clearTimeout(press.resetTimer);
+  clearTimeout(press.countdownTimer);
+  presses.delete(context);
+}
+
+function resetSemaphore() {
+  for (const source of Object.keys(sources)) sources[source] = STATE.GREEN;
+  hasActivity = false;
+  // Un segundo botón que siguiera pulsado no debe disparar otro reset.
+  for (const press of presses.values()) {
+    clearTimeout(press.resetTimer);
+    clearTimeout(press.countdownTimer);
+    press.completed = true;
+  }
+  pushState();
+  for (const context of contexts) setTitle(context, "RESET\nOK", 3000);
+}
+
+function startPress(context) {
+  if (!contexts.has(context) || presses.has(context)) return;
+  const press = { deadline: Date.now() + RESET_HOLD_MS, completed: false };
+  presses.set(context, press);
+  showDetail(context);
+  const countdown = () => {
+    const remaining = Math.ceil((press.deadline - Date.now()) / 1000);
+    if (remaining <= 0) return;
+    setTitle(context, `RESET\n${remaining}s`);
+    press.countdownTimer = setTimeout(countdown, 1000);
+  };
+  press.countdownTimer = setTimeout(countdown, 1000);
+  press.resetTimer = setTimeout(resetSemaphore, RESET_HOLD_MS);
+}
+
+function finishPress(context) {
+  const press = presses.get(context);
+  if (!press) return;
+  if (!press.completed && Date.now() >= press.deadline) resetSemaphore();
+  cancelPress(context);
+  if (!press.completed) showDetail(context);
 }
 
 function isAuthorized(req) {
@@ -212,6 +279,7 @@ function requestHandler(req, res) {
         return;
       }
       sources[match[1]] = STATE_NAMES[payload.state];
+      hasActivity = true;
       pushState();
       res.writeHead(204);
       res.end();

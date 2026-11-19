@@ -2,6 +2,7 @@
 """Install AI Semaphore on Linux and restart OpenDeck without orphan plugins."""
 
 import argparse
+import copy
 import hashlib
 import json
 import os
@@ -141,6 +142,76 @@ def install(source, destination):
     return backup
 
 
+def migrate_profiles(destination):
+    """Add blue to saved OpenDeck keys, preserving their existing three states."""
+    config_dir = destination.parent.parent
+    profiles_dir = config_dir / "profiles"
+    manifest = json.loads((destination / "manifest.json").read_text())
+    action_id = "com.aistatus.opendeck.status"
+    tooltip = next(a["Tooltip"] for a in manifest["Actions"] if a["UUID"] == action_id)
+
+    def upgrade(node):
+        if isinstance(node, dict):
+            action = node.get("action")
+            if isinstance(action, dict) and action.get("uuid") == action_id:
+                for container in (action, node):
+                    states = container.get("states")
+                    if not isinstance(states, list) or len(states) not in (3, 4):
+                        raise RuntimeError("Unexpected AI Semaphore profile states; profile left unchanged.")
+                    if len(states) == 3:
+                        blue = copy.deepcopy(states[0])
+                        blue.update(image=f"plugins/{PLUGIN_ID}/imgs/state-blue.png",
+                                    image_override=None, text="", text_override=None)
+                        states.append(blue)
+                action["disable_automatic_states"] = True
+                action["tooltip"] = tooltip
+                node["current_state"] = 3
+            for value in node.values():
+                upgrade(value)
+        elif isinstance(node, list):
+            for value in node:
+                upgrade(value)
+
+    # Parse and validate every profile before writing any changes.
+    changes = []
+    for profile in sorted(profiles_dir.rglob("*.json")):
+        original = profile.read_bytes()
+        data = json.loads(original)
+        before = copy.deepcopy(data)
+        upgrade(data)
+        if data != before:
+            changes.append((profile, original, json.dumps(data, ensure_ascii=False, indent=2) + "\n"))
+    if not changes:
+        return None
+
+    backup_root = config_dir / "plugin-backups"
+    backup_root.mkdir(parents=True, exist_ok=True)
+    backup = Path(tempfile.mkdtemp(prefix="ai-semaphore-profiles-", dir=backup_root))
+    # Back up all affected files before replacing any profile.
+    for profile, original, _ in changes:
+        target = backup / profile.relative_to(profiles_dir)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(original)
+    written = []
+    try:
+        for profile, original, updated in changes:
+            with tempfile.NamedTemporaryFile(dir=profile.parent, delete=False) as staging:
+                staging_path = Path(staging.name)
+                try:
+                    staging.write(updated.encode("utf-8"))
+                    staging.flush()
+                    staging_path.chmod(profile.stat().st_mode & 0o777)
+                    staging_path.replace(profile)
+                    written.append((profile, original))
+                finally:
+                    staging_path.unlink(missing_ok=True)
+    except OSError:
+        for profile, original in written:
+            profile.write_bytes(original)
+        raise
+    return backup
+
+
 def owns_port(port, active):
     inodes = set()
     for name in ("tcp", "tcp6"):
@@ -227,7 +298,7 @@ def main(argv=None):
     for process in running:
         if is_semaphore(process):
             print(f"AI Semaphore PID {process.pid}: {process.cwd}")
-    print("Will back up the old plugin, install the new files, restart OpenDeck and verify /status.")
+    print("Will back up the old plugin, install the new files, add blue to saved semaphore keys, restart OpenDeck and verify /status.")
     if args.dry_run:
         print("Dry run: no files or processes changed.")
         return 0
@@ -239,6 +310,8 @@ def main(argv=None):
             stop_process(process)
     backup = install(source, destination)
     print(f"Installed AI Semaphore. Backup: {backup or 'none (first install)'}")
+    profile_backup = migrate_profiles(destination)
+    print(f"Saved semaphore keys updated. Profile backup: {profile_backup or 'none (already current)'}")
     log_dir = Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache"))) / "ai-semaphore"
     log_dir.mkdir(parents=True, exist_ok=True)
     log_path = log_dir / "opendeck-update.log"

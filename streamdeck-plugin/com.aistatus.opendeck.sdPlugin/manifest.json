@@ -3,14 +3,16 @@
     {
       "Icon": "imgs/actionIcon",
       "Name": "Semáforo IA",
+      "DisableAutomaticStates": true,
       "States": [
         { "Image": "imgs/state-green", "TitleAlignment": "bottom" },
         { "Image": "imgs/state-yellow", "TitleAlignment": "bottom" },
-        { "Image": "imgs/state-red", "TitleAlignment": "bottom" }
+        { "Image": "imgs/state-red", "TitleAlignment": "bottom" },
+        { "Image": "imgs/state-blue", "TitleAlignment": "bottom" }
       ],
       "SupportedInMultiActions": false,
       "PropertyInspectorPath": "pi/index.html",
-      "Tooltip": "Estado combinado de Claude Code, Copilot CLI, Codex CLI y OpenCode. Verde = listo, amarillo = trabajando, rojo = esperando confirmación.",
+      "Tooltip": "Estado combinado de Claude Code, Copilot CLI, Codex CLI y OpenCode. Azul = inicio/reset, verde = listo, amarillo = trabajando, rojo = esperando confirmación. Mantén pulsado 10 s para reiniciar el semáforo.",
       "UUID": "com.aistatus.opendeck.status",
       "VisibleInActionsList": true
     }
@@ -19,7 +21,7 @@
   "CodePath": "plugin.js",
   "CodePathMac": "plugin.js",
   "CodePathWin": "launch.bat",
-  "Description": "Semáforo de estado combinado para Claude Code, Copilot CLI, Codex CLI y OpenCode: verde (listo), amarillo (trabajando), rojo (esperando confirmación).",
+  "Description": "Semáforo de estado combinado para Claude Code, Copilot CLI, Codex CLI y OpenCode: azul (inicio/reset), verde (listo), amarillo (trabajando), rojo (esperando confirmación).",
   "Icon": "imgs/pluginIcon",
   "Name": "AI Semaphore",
   "URL": "",
