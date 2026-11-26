@@ -19,6 +19,7 @@
 const WebSocket = require("ws");
 const http = require("http");
 const crypto = require("crypto");
+const { watchClaudeDesktop } = require("./claude-desktop");
 
 // --- Argumentos que pasa OpenDeck al lanzar el plugin ---
 const args = process.argv.slice(2);
@@ -59,6 +60,8 @@ const sources = {
 
 const contexts = new Set(); // instancias de la tecla actualmente visibles
 let hasActivity = false;
+let claudeHookState = STATE.GREEN;
+let claudeDesktopState = STATE.GREEN;
 const RESET_HOLD_MS = 10000;
 const presses = new Map();
 const titleTimers = new Map();
@@ -200,6 +203,9 @@ function cancelPress(context) {
 }
 
 function resetSemaphore() {
+  claudeHookState = STATE.GREEN;
+  claudeDesktopState = STATE.GREEN;
+  desktopWatcher.reset();
   for (const source of Object.keys(sources)) sources[source] = STATE.GREEN;
   hasActivity = false;
   // Un segundo botón que siguiera pulsado no debe disparar otro reset.
@@ -278,7 +284,12 @@ function requestHandler(req, res) {
         sendError(res, 400, "invalid_state");
         return;
       }
-      sources[match[1]] = STATE_NAMES[payload.state];
+      if (match[1] === "claude") {
+        claudeHookState = STATE_NAMES[payload.state];
+        sources.claude = Math.max(claudeHookState, claudeDesktopState);
+      } else {
+        sources[match[1]] = STATE_NAMES[payload.state];
+      }
       hasActivity = true;
       pushState();
       res.writeHead(204);
@@ -316,3 +327,10 @@ function restartServer(newPort) {
 server.listen(currentPort, "127.0.0.1");
 
 connectToOpenDeck();
+
+const desktopWatcher = watchClaudeDesktop((state) => {
+  claudeDesktopState = state;
+  sources.claude = Math.max(claudeHookState, claudeDesktopState);
+  hasActivity = true;
+  pushState();
+}, { env: process.env });

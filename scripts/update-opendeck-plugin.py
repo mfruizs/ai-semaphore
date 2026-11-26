@@ -102,7 +102,7 @@ def stop_process(process):
 
 
 def validate_source(source):
-    for name in ("plugin.js", "manifest.json", "pi/index.html", "node_modules/ws/index.js"):
+    for name in ("plugin.js", "claude-desktop.js", "manifest.json", "pi/index.html", "node_modules/ws/index.js"):
         if not (source / name).is_file():
             raise RuntimeError(f"Missing source file: {source / name}. Include the bundled node_modules.")
     manifest = json.loads((source / "manifest.json").read_text())
