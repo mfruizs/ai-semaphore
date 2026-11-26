@@ -43,6 +43,7 @@ claude-code-hooks/    -> hooks para que Claude Code avise al semáforo
 copilot-cli-hooks/    -> hooks para que Copilot CLI avise al semáforo
 codex-cli-hooks/      -> hooks para que Codex CLI avise al semáforo
 opencode-plugin/      -> plugin de OpenCode que avise al semáforo
+docs/connections/    -> guías de conexión por cliente en inglés y español
 ```
 
 Todo se comunica por HTTP en `127.0.0.1:47663` (configurable). El propio
@@ -203,10 +204,10 @@ Para verlo:
    configuración (el Property Inspector).
 2. Verás el campo **"Token de autenticación del semáforo"** con dos botones:
    **Copiar** y **Regenerar**.
-3. Cópialo — lo necesitas en los pasos de conexión de abajo.
+3. Cópialo — lo necesitas en las guías de conexión de cada cliente.
 
 Si alguna vez sospechas que se ha filtrado, pulsa **Regenerar** y actualízalo
-en todos los sitios de abajo (el anterior deja de funcionar al instante).
+en cada cliente configurado (el anterior deja de funcionar al instante).
 
 ## 3. (Opcional) Cambiar el puerto
 
@@ -226,255 +227,19 @@ mantenerlos sincronizados:
   `~/.bashrc`/`~/.zshrc`). Todos los archivos ya la leen si está presente,
   así que no hace falta tocar nada más.
 
-## 4. Conectar Claude Code y Claude Desktop
+## 4. Conectar tus clientes de IA
 
-El plugin de OpenDeck también observa los **nuevos** eventos de permiso del
-registro local `main.log` de Claude Desktop. Así detecta las tarjetas de permiso
-para sitios/JavaScript del navegador integrado, que pueden aparecer fuera de
-los hooks de permisos de Claude Code. Esta detección no necesita otro hook ni
-token. Pone el indicador rojo en aproximadamente medio segundo, mantiene el rojo
-mientras quede alguna petición observada pendiente, vuelve a amarillo al
-responder y a verde cuando termina el turno. Los hooks no pueden quitar el rojo
-de una petición pendiente de Desktop; se conserva la prioridad conjunta habitual
-de las cuatro herramientas.
+Con el plugin instalado, elige la guía de cada cliente que utilices.
+Cada guía incluye su configuración y las comprobaciones correspondientes.
 
-El registro se localiza automáticamente en
-`${XDG_CONFIG_HOME:-~/.config}/Claude/logs/main.log` en Linux,
-`~/Library/Logs/Claude/main.log` en macOS o `%APPDATA%/Claude/logs/main.log` en
-Windows. OpenDeck necesita acceso de lectura (también desde su aislamiento si
-usas Flatpak). Para otra ubicación, configura `AI_SEMAPHORE_CLAUDE_DESKTOP_LOG`
-en el entorno de OpenDeck; el valor `0` desactiva el lector. Si el archivo no
-existe o no se puede leer, los hooks de CLI siguen funcionando.
-
-El lector empieza al final de un registro existente para no recuperar avisos
-antiguos. Tras actualizar/reiniciar OpenDeck, detecta los **nuevos** diálogos;
-uno que ya estuviera abierto debe cerrarse y solicitarse otra vez. Solo se
-interpretan los eventos de actividad: no se ejecutan ni guardan los datos de
-las herramientas. Este mecanismo depende del formato interno del registro de
-Desktop y podría necesitar ajustes si Claude lo cambia. No cubre la web de
-Claude ni sesiones independientes de la extensión de Chrome.
-
-Para Claude Code, instala además los hooks siguientes para seguir el resto de
-su actividad.
-
-Esta integración usa Bash y curl (Linux/macOS). Instala el script:
-
-```bash
-mkdir -p ~/.claude
-cp claude-code-hooks/ai-semaphore-hook.sh ~/.claude/ai-semaphore-hook.sh
-chmod +x ~/.claude/ai-semaphore-hook.sh
-```
-
-Abre el script instalado y sustituye `<YOUR_TOKEN>` **solo en la línea
-`TOKEN='<YOUR_TOKEN>'`** por el token copiado del panel de OpenDeck. Este token
-se configura manualmente; `AI_SEMAPHORE_TOKEN` no lo sobrescribe. Comprueba que
-`PORT` coincide con el puerto del panel (por defecto `47663`).
-
-Integra el objeto `hooks` de `claude-code-hooks/settings.snippet.json` en
-`~/.claude/settings.json` (o `.claude/settings.json` del proyecto). El snippet ya
-contiene el objeto raíz `hooks`: no lo anides dentro de otro `hooks`. Conserva
-los ajustes y hooks existentes; si un evento ya existe, añade nuestras entradas
-a su array. Los comandos usan el script de `$HOME/.claude/` aunque la
-configuración sea de un proyecto. Reinicia la sesión de Claude para cargarlo.
-Al actualizar una integración de AI Semaphore existente, sustituye sus entradas
-anteriores para este script en vez de añadir duplicados. En particular, elimina
-la antigua entrada amarilla de `PreToolUse` sin filtro antes de añadir los dos
-filtros indicados abajo. Conserva los hooks de otras herramientas o plugins.
-
-| Evento | Estado |
+| Cliente | Guía de conexión |
 | --- | --- |
-| `SessionStart` (startup/resume/clear/fork) | Verde |
-| `UserPromptSubmit`, `PreToolUse` (excepto `AskUserQuestion`) | Amarillo |
-| `PreToolUse` (solo `AskUserQuestion`) | Rojo mientras espera una respuesta |
-| `PermissionRequest` | Rojo, al solicitar permiso |
-| `Notification` (solo `permission_prompt`) | Rojo; cubre también avisos de permisos de red |
-| `Elicitation` / `ElicitationResult` | Rojo al pedir datos desde MCP / amarillo tras responder |
-| `PostToolUse`, `PostToolUseFailure` | Amarillo, al retomar tras la herramienta |
-| `Stop`, `StopFailure`, `SessionEnd` | Verde |
+| Claude Code / Claude Desktop | [Configuración en español](docs/connections/claude_ES.md) |
+| Copilot CLI | [Configuración en español](docs/connections/copilot-cli_ES.md) |
+| Codex CLI | [Configuración en español](docs/connections/codex-cli_ES.md) |
+| OpenCode | [Configuración en español](docs/connections/opencode_ES.md) |
 
-`PermissionRequest` evita esperar a la notificación de permiso. La
-compactación y las notificaciones de inactividad no reinician el semáforo.
-Los dos filtros de `PreToolUse` son excluyentes: una pregunta no puede lanzar
-hooks rojos y amarillos a la vez. Estos hooks nunca aprueban herramientas ni
-responden preguntas.
-
-Usa `/hooks` en Claude Code para comprobar las entradas cargadas. Si no aparecen,
-revisa `disableAllHooks`, la política administrada `allowManagedHooksOnly` y si
-Claude se inició con `--bare` o `--safe-mode`, que omiten los hooks del usuario. Con
-un `CLAUDE_CONFIG_DIR` personalizado, integra allí los ajustes; los comandos de
-este snippet siguen esperando el script en `$HOME/.claude/ai-semaphore-hook.sh`.
-
-Claude no ejecuta `Stop` al interrumpir con Esc/Ctrl+C y no ofrece un hook
-`Interrupt`. El color anterior puede permanecer hasta el siguiente mensaje o
-fin de sesión; puedes restablecerlo con `~/.claude/ai-semaphore-hook.sh green`.
-Varias sesiones de Claude comparten la misma fuente: prevalece el último aviso.
-Referencia: [hooks de Claude Code](https://code.claude.com/docs/en/hooks).
-
-## 5. Conectar Copilot CLI
-
-Esta integración usa Bash y curl (Linux/macOS). Instala el script y la
-configuración global:
-
-```bash
-mkdir -p ~/.copilot/hooks
-cp copilot-cli-hooks/ai-semaphore-hook.sh ~/.copilot/ai-semaphore-hook.sh
-chmod +x ~/.copilot/ai-semaphore-hook.sh
-cp copilot-cli-hooks/ai-semaphore.json ~/.copilot/hooks/ai-semaphore.json
-```
-
-Abre el script instalado y sustituye `<YOUR_TOKEN>` **solo en la línea
-`TOKEN='<YOUR_TOKEN>'`** por el mismo token de OpenDeck. `AI_SEMAPHORE_TOKEN`
-no lo sobrescribe. Si usas un puerto distinto, ajusta `PORT` o exporta
-`AI_SEMAPHORE_PORT` antes de lanzar Copilot.
-
-Para limitar los hooks a un proyecto, copia el JSON a
-`.github/hooks/ai-semaphore.json` en lugar de la carpeta global; los comandos
-siguen usando el script de `$HOME/.copilot/`. Copilot CLI carga los JSON al
-arrancar. Conserva los hooks existentes y reinicia Copilot tras instalarlos.
-El JSON incluido define comandos `bash`; Windows nativo requiere una
-implementación PowerShell y entradas `powershell`.
-
-| Evento | Estado |
-| --- | --- |
-| `sessionStart` | Verde |
-| `userPromptSubmitted`, `preToolUse` | Amarillo |
-| `permissionRequest` | Rojo |
-| `postToolUse`, `postToolUseFailure` | Amarillo, al retomar tras la herramienta |
-| `agentStop`, `errorOccurred`, `sessionEnd` | Verde |
-
-En Copilot, `permissionRequest` se ejecuta antes de evaluar los permisos,
-incluso los automáticos: puede aparecer un breve rojo sin pedir confirmación.
-Estos hooks no devuelven decisiones de permiso. Esta integración es para el
-CLI local; el agente en la nube no puede acceder al OpenDeck de tu máquina.
-Referencia: [hooks de Copilot](https://docs.github.com/en/copilot/reference/hooks-reference).
-
-Prueba cualquiera de los dos scripts instalados desde el mismo entorno:
-
-```bash
-~/.claude/ai-semaphore-hook.sh yellow  # o ~/.copilot/ai-semaphore-hook.sh
-curl "http://127.0.0.1:${AI_SEMAPHORE_PORT:-47663}/status"
-~/.claude/ai-semaphore-hook.sh red
-~/.claude/ai-semaphore-hook.sh green
-```
-
-El campo `claude` (o `copilot`) debe pasar por `1`, `2` y `0`. Las peticiones
-usan el token manual, conexión directa a `127.0.0.1` y timeout de dos segundos.
-Los scripts terminan con código `0` y salida vacía incluso si falla el
-semáforo. Consulta `${XDG_CACHE_HOME:-$HOME/.cache}/ai-semaphore/claude-hook.log`
-o `copilot-hook.log`: `401` indica token incorrecto; `204`, estado aplicado.
-El log no incluye tokens. Al regenerar el token, actualiza la línea `TOKEN`
-de cada script instalado. Varias sesiones de la misma IA comparten un estado.
-
-Si `/status` no incluye `copilot` y `codex`, actualiza el plugin de OpenDeck con
-la carpeta de este repositorio y reinicia OpenDeck para cargar esa versión.
-
-## 6. Conectar Codex CLI
-
-Esta integración requiere Python 3.9+, Bash y curl (Linux/macOS o un entorno que tenga
-ambos). Consulta la [documentación oficial de hooks de Codex](https://learn.chatgpt.com/docs/hooks)
-para la disponibilidad según versión. Las versiones recientes activan los hooks
-por defecto; si hace falta, actívalos en el bloque `[features]` existente de
-`~/.codex/config.toml`:
-
-```toml
-[features]
-hooks = true
-```
-
-Instala los tres archivos:
-
-```bash
-mkdir -p ~/.codex
-cp codex-cli-hooks/ai-semaphore-hook.sh ~/.codex/ai-semaphore-hook.sh
-cp codex-cli-hooks/ai-semaphore-event.py ~/.codex/ai-semaphore-event.py
-chmod +x ~/.codex/ai-semaphore-hook.sh
-cp codex-cli-hooks/hooks.json ~/.codex/hooks.json
-```
-
-Si ya tienes hooks, integra las entradas de los eventos en el objeto `hooks`
-existente en lugar de sobrescribir el archivo. Para usarlos solo en un proyecto,
-pon `hooks.json` en `<tu_repo>/.codex/`; el proyecto debe ser de confianza.
-Los comandos incluidos siguen usando el script de `$HOME/.codex/`, sin depender
-del directorio de trabajo de la sesión. Si usas un `CODEX_HOME` personalizado,
-ajusta las rutas de instalación y los comandos de los hooks.
-
-Configura el token **manualmente una sola vez**: sustituye `<YOUR_TOKEN>` en
-la asignación `TOKEN` del `ai-semaphore-hook.sh` instalado por el token del
-panel de OpenDeck. `hooks.json` no contiene ningún token. Ajusta `PORT` si has
-cambiado el puerto del panel. Este script también admite `AI_SEMAPHORE_TOKEN`
-y `AI_SEMAPHORE_PORT`; si están exportadas, tienen prioridad sobre los valores
-manuales del script.
-
-Arranca Codex y abre `/hooks` para revisar y confiar en las definiciones nuevas
-o modificadas. Codex omite los hooks sin confianza. Cambiar el token en el script
-o en el entorno mantiene los comandos; editar `hooks.json` requiere otra revisión.
-
-| Evento | Estado |
-| --- | --- |
-| `SessionStart` (startup/resume/clear) | Verde |
-| `UserPromptSubmit` | Amarillo |
-| `PreToolUse` (`request_user_input` / `request_user_input_async`) | Rojo mientras haya una pregunta pendiente |
-| `PermissionRequest` | Rojo |
-| `PostToolUse` | Amarillo tras un permiso o pregunta bloqueante; mantiene rojo con una pregunta pendiente |
-| `Stop` | Verde salvo que haya una pregunta pendiente |
-| `Interrupt`, `SessionEnd` | Verde; borra las preguntas pendientes |
-
-Elegir una opción usa una herramienta de entrada del usuario, por lo que
-`PermissionRequest` por sí solo no lo cubre. El matcher de `PreToolUse` contempla
-ambas herramientas, también con el prefijo `functions.`. El nuevo script guarda
-los identificadores de llamadas pendientes por sesión en
-`${XDG_CACHE_HOME:-$HOME/.cache}/ai-semaphore/codex-pending/`.
-El resultado inmediato `{accepted: true}` de la herramienta asíncrona solo
-confirma que se mostró la pregunta: no debe recuperar el amarillo. Las demás
-herramientas y `Stop` conservan el rojo hasta el siguiente `UserPromptSubmit`,
-interrupción, cierre o inicio de sesión. Una pregunta bloqueante se limpia con
-su propio `PostToolUse`. Solo se guardan identificadores y nombres de herramientas;
-no se guarda el texto de preguntas ni respuestas.
-
-Para actualizar, copia `ai-semaphore-event.py` e integra las nuevas entradas en
-los hooks instalados. Retira los handlers anteriores del semáforo para esos
-eventos: un handler antiguo amarillo/verde podría sobrescribir el rojo pendiente.
-Conserva los hooks ajenos al semáforo y revisa las nuevas definiciones con `/hooks`.
-Esta corrección no requiere actualizar el plugin de OpenDeck ni cambiar el token.
-
-La compactación no reinicia el semáforo. `PermissionRequest` marca rojo cuando
-Codex solicita aprobación; con `approval_policy = "never"` no esperes ese flujo.
-Las aprobaciones automáticas pueden producir un breve parpadeo rojo. Cada fuente
-guarda un solo estado, por lo que varias sesiones de la misma herramienta se
-sobrescriben entre sí.
-
-Prueba la conexión sin Codex, desde el mismo entorno:
-
-```bash
-~/.codex/ai-semaphore-hook.sh yellow
-curl "http://127.0.0.1:${AI_SEMAPHORE_PORT:-47663}/status"
-~/.codex/ai-semaphore-hook.sh red
-~/.codex/ai-semaphore-hook.sh green
-```
-
-El valor `codex` debe pasar a `1`, `2` y `0`. El script termina con código `0`
-y stdout vacío incluso si falla, para que el semáforo no bloquee Codex.
-Consulta `${XDG_CACHE_HOME:-$HOME/.cache}/ai-semaphore/codex-hook.log` para detectar
-tokens sin configurar, configuración inválida, fallos de curl o respuestas HTTP
-inesperadas. `401` indica token ausente/incorrecto; `400`, JSON/estado inválido;
-`204`, estado aplicado. Las peticiones tienen un timeout de dos segundos.
-El log nunca incluye el token ni el cuerpo de respuesta del servidor.
-
-## 7. Conectar OpenCode
-
-Copia `opencode-plugin/ai-semaphore.ts` a:
-
-- `~/.config/opencode/plugins/ai-semaphore.ts` para que aplique a todas tus
-  sesiones, o
-- `.opencode/plugins/ai-semaphore.ts` dentro de un proyecto concreto.
-
-Dentro del archivo, sustituye `<YOUR_TOKEN>` por el mismo token, o —más cómodo
-si lo regeneras a menudo— deja esa línea tal cual y exporta
-`AI_SEMAPHORE_TOKEN` en el entorno desde el que lanzas OpenCode; el plugin lo
-usa automáticamente si está presente.
-
-OpenCode carga automáticamente los `.ts`/`.js` de esas carpetas al arrancar,
-no hace falta registrarlo en `opencode.json`.
+Las guías también están disponibles en inglés desde el enlace de idioma de cada una.
 
 ## Notas
 
