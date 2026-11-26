@@ -226,7 +226,36 @@ mantenerlos sincronizados:
   `~/.bashrc`/`~/.zshrc`). Todos los archivos ya la leen si está presente,
   así que no hace falta tocar nada más.
 
-## 4. Conectar Claude Code
+## 4. Conectar Claude Code y Claude Desktop
+
+El plugin de OpenDeck también observa los **nuevos** eventos de permiso del
+registro local `main.log` de Claude Desktop. Así detecta las tarjetas de permiso
+para sitios/JavaScript del navegador integrado, que pueden aparecer fuera de
+los hooks de permisos de Claude Code. Esta detección no necesita otro hook ni
+token. Pone el indicador rojo en aproximadamente medio segundo, mantiene el rojo
+mientras quede alguna petición observada pendiente, vuelve a amarillo al
+responder y a verde cuando termina el turno. Los hooks no pueden quitar el rojo
+de una petición pendiente de Desktop; se conserva la prioridad conjunta habitual
+de las cuatro herramientas.
+
+El registro se localiza automáticamente en
+`${XDG_CONFIG_HOME:-~/.config}/Claude/logs/main.log` en Linux,
+`~/Library/Logs/Claude/main.log` en macOS o `%APPDATA%/Claude/logs/main.log` en
+Windows. OpenDeck necesita acceso de lectura (también desde su aislamiento si
+usas Flatpak). Para otra ubicación, configura `AI_SEMAPHORE_CLAUDE_DESKTOP_LOG`
+en el entorno de OpenDeck; el valor `0` desactiva el lector. Si el archivo no
+existe o no se puede leer, los hooks de CLI siguen funcionando.
+
+El lector empieza al final de un registro existente para no recuperar avisos
+antiguos. Tras actualizar/reiniciar OpenDeck, detecta los **nuevos** diálogos;
+uno que ya estuviera abierto debe cerrarse y solicitarse otra vez. Solo se
+interpretan los eventos de actividad: no se ejecutan ni guardan los datos de
+las herramientas. Este mecanismo depende del formato interno del registro de
+Desktop y podría necesitar ajustes si Claude lo cambia. No cubre la web de
+Claude ni sesiones independientes de la extensión de Chrome.
+
+Para Claude Code, instala además los hooks siguientes para seguir el resto de
+su actividad.
 
 Esta integración usa Bash y curl (Linux/macOS). Instala el script:
 

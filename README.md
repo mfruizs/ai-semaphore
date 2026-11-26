@@ -191,7 +191,32 @@ Keep in mind: the other consumers (the Claude, Copilot, and Codex hooks, and the
 - **Manual**: manually edit the number `47663` in the Claude/Copilot hooks, in `ai-semaphore-hook.sh` for Codex, and in `ai-semaphore.ts`.
 - **Using an environment variable**: export `AI_SEMAPHORE_PORT=<new_port>` in the shell from which you launch each tool (for example in your `~/.bashrc`/`~/.zshrc`). All files already read it if present, so you don't need to change anything else.
 
-## 4. Connect Claude Code
+## 4. Connect Claude Code and Claude Desktop
+
+The OpenDeck plugin also watches **new** permission events in Claude Desktop's
+local `main.log`. This covers the built-in browser's site/JavaScript permission
+cards, which can appear outside Claude Code's permission hooks. No additional
+hook or token is needed for this detection. The indicator turns red within about
+half a second, stays red while any observed Desktop request is pending, returns
+to yellow after the response, and green when the turn completes. Hook events
+cannot clear a pending Desktop request; the four AI tools retain their usual
+combined priority.
+
+The log is found automatically at `${XDG_CONFIG_HOME:-~/.config}/Claude/logs/main.log`
+on Linux, `~/Library/Logs/Claude/main.log` on macOS, or
+`%APPDATA%/Claude/logs/main.log` on Windows. OpenDeck needs read access to it
+(including through its sandbox if using Flatpak). For a different location, set
+`AI_SEMAPHORE_CLAUDE_DESKTOP_LOG` in OpenDeck's environment; set it to `0` to disable
+this reader. Missing/inaccessible logs do not interfere with CLI hooks.
+
+The reader starts at the end of an existing log to avoid reviving stale prompts.
+After updating/restarting OpenDeck, detection therefore applies to **new** dialogs;
+an already open dialog must be dismissed and requested again. Only lifecycle
+records are used; tool inputs are neither executed nor saved. This fallback
+depends on Desktop's internal log format and may need updating if Claude changes
+it. It does not cover Claude's web app or unrelated Chrome-extension sessions.
+
+For Claude Code, install the hooks below as well to track its other activity.
 
 This integration uses Bash and curl (Linux/macOS). Install the script:
 
