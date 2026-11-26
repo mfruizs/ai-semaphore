@@ -26,6 +26,7 @@ class UpdaterTests(unittest.TestCase):
         self.source = self.base / "source"
         self.source.mkdir()
         (self.source / "plugin.js").write_text("// new plugin\n")
+        (self.source / "claude-desktop.js").write_text("// desktop observer\n")
         (self.source / "manifest.json").write_text(json.dumps({"Actions": [{
             "UUID": "com.aistatus.opendeck.status", "Tooltip": "New tooltip",
         }]}))

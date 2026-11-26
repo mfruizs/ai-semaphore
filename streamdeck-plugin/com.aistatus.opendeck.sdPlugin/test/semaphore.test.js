@@ -29,6 +29,7 @@ async function loadPlugin(env, clock = { Date, setTimeout, clearTimeout }) {
   const context = vm.createContext({
     require(name) {
       if (name === "ws") return FakeWebSocket;
+      if (name === "./claude-desktop") return require("../claude-desktop");
       if (name === "http") return {
         createServer(handler) {
           server = http.createServer(handler);
@@ -39,7 +40,8 @@ async function loadPlugin(env, clock = { Date, setTimeout, clearTimeout }) {
       };
       return require(name);
     },
-    process: { argv: ["node", "plugin.js", "-port", "12345", "-pluginUUID", "test", "-registerEvent", "registerPlugin"], env },
+    process: { argv: ["node", "plugin.js", "-port", "12345", "-pluginUUID", "test", "-registerEvent", "registerPlugin"],
+      env: { AI_SEMAPHORE_CLAUDE_DESKTOP_LOG: "0", ...env } },
     Buffer, Date: clock.Date, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
   });
   vm.runInContext(await fs.readFile(path.join(pluginDir, "plugin.js"), "utf8"), context);
@@ -73,6 +75,55 @@ class PluginClock {
     this.now = target;
   }
 }
+
+test("Desktop permissions override hook updates until answered and preserve other tools", async t => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "semaphore-desktop-plugin-"));
+  const log = path.join(temp, "main.log");
+  await fs.writeFile(log, "");
+  const token = "desktop-test-token";
+  const plugin = await loadPlugin({ AI_SEMAPHORE_TOKEN: token, AI_SEMAPHORE_CLAUDE_DESKTOP_LOG: log });
+  t.after(async () => {
+    vm.runInContext("desktopWatcher.stop()", plugin.context);
+    plugin.server.closeAllConnections();
+    await new Promise(resolve => plugin.server.close(resolve));
+    await fs.rm(temp, { recursive: true, force: true });
+  });
+  await vm.runInContext("desktopWatcher.ready", plugin.context);
+  plugin.socket.emit("message", JSON.stringify({ event: "willAppear", context: "key" }));
+  const post = async (source, state) => {
+    assert.equal((await fetch(`${plugin.url}/status/${source}`, {
+      method: "POST", headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify({ state }),
+    })).status, 204);
+  };
+  const status = async () => (await (await fetch(`${plugin.url}/status`)).json());
+  const append = message => fs.appendFile(log, `2026-11-26 12:00:00 [info] ${message}\n`);
+  const waitState = async state => {
+    for (let i = 0; i < 100; i++) {
+      if ((await status()).claude === state) return;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.fail(`Claude did not change to ${state}`);
+  };
+  await append("Emitted tool permission request req_a for browser:javascript_tool in session local_a");
+  await waitState(2);
+  await post("claude", "yellow");
+  await post("claude", "green");
+  assert.equal((await status()).claude, 2);
+  assert.equal(plugin.socket.messages.filter(m => m.event === "setState").at(-1).payload.state, 2);
+  await append("Received permission response for req_a: once (tool: browser:javascript_tool)");
+  await waitState(1);
+  await post("codex", "red");
+  await append("[Stop hook] Query completed for session local_a");
+  await waitState(0);
+  assert.equal((await status()).codex, 2);
+  assert.equal(plugin.socket.messages.filter(m => m.event === "setState").at(-1).payload.state, 2);
+  await post("codex", "green");
+  await append("Emitted tool permission request req_b for browser:javascript_tool in session local_a");
+  await waitState(2);
+  vm.runInContext("resetSemaphore()", plugin.context);
+  assert.equal((await status()).claude, 0);
+  assert.equal(plugin.socket.messages.filter(m => m.event === "setState").at(-1).payload.state, 3);
+});
 
 test("blue startup and ten-second manual reset", async (t) => {
   const clock = new PluginClock();
